@@ -1,5 +1,5 @@
 // 휴대폰 알림. 보내는 서버 주소는 config.js 의 push 에 있고, 서버 코드는 push/ 폴더에 있다.
-window.createAlarm = ({ toast, fail, me, getUs }) => {
+window.createAlarm = ({ esc, toast, fail, me, getUs }) => {
   const { store } = window;
   const server = window.CONFIG.push;
   const ON = 'sseudam-alarm';
@@ -9,6 +9,7 @@ window.createAlarm = ({ toast, fail, me, getUs }) => {
   const can = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
   let on = false;
   let busy = false;
+  let note = ''; // 마지막으로 막힌 이유
   const recent = new Map();
 
   const prefs = () => ({ posts: true, reacts: true, study: true, days: true, hour: 21, ...getUs().alarm?.[me()] });
@@ -73,7 +74,7 @@ window.createAlarm = ({ toast, fail, me, getUs }) => {
         ${row('days', '기념일과 여행 날이 다가올 때')}
         <div class="row"><button class="btn" data-act="alarm-test">시험 알림 보내기</button><button class="text" data-act="alarm-off">이 기기에서 끄기</button></div>`;
     }
-    return `<section class="box" id="alarm"><h2>알림</h2>${body}</section>`;
+    return `<section class="box" id="alarm"><h2>알림</h2>${body}${note ? `<p class="why" role="alert">${esc(note)}</p>` : ''}</section>`;
   }
   const redraw = () => { const el = document.querySelector('#alarm'); if (el) el.outerHTML = view(); };
 
@@ -89,17 +90,22 @@ window.createAlarm = ({ toast, fail, me, getUs }) => {
       'alarm-on': async () => {
         // 아이폰은 누른 직후에만 허락을 물을 수 있어서 가장 먼저 부른다.
         const asked = Notification.requestPermission();
+        let step = '알림 허락 받기';
         busy = true;
+        note = '';
         redraw();
         try {
-          if (await asked === 'granted') {
+          const answer = await asked;
+          if (answer === 'granted') {
+            step = '휴대폰 준비';
             const sub = await subscribe();
+            step = '서버에 등록';
             await sync({ sub: sub.toJSON() });
             localStorage.setItem(ON, me());
             on = true;
             toast('이 기기에서 알림을 켰어요.');
-          } else toast('알림이 허용되지 않았어요.');
-        } catch (e) { fail(e, '알림을 켜지 못했어요.'); }
+          } else note = `알림이 허용되지 않았어요 (${answer}). 다시 누르고 ‘허용’을 골라 주세요.`;
+        } catch (e) { console.error(e); note = `‘${step}’ 단계에서 멈췄어요. 이유: ${e.name || ''} ${e.message || e}`; }
         busy = false;
         redraw();
       },
@@ -114,10 +120,15 @@ window.createAlarm = ({ toast, fail, me, getUs }) => {
         redraw();
       },
       'alarm-test': async () => {
+        note = '';
         try {
-          const { sent } = await call('/test', {});
-          toast(sent.some((s) => s >= 200 && s < 300) ? '보냈어요. 곧 알림이 도착해요.' : '알림을 보내지 못했어요. 껐다가 다시 켜 보세요.');
-        } catch (e) { fail(e, '시험 알림을 보내지 못했어요.'); }
+          const sub = await subscribe();
+          await sync({ sub: sub.toJSON() });
+          const { sent } = await call('/test', { sub: sub.toJSON() });
+          if (sent.some((s) => s >= 200 && s < 300)) note = '알림을 보냈어요. 몇 초 안에 안 보이면 휴대폰의 방해 금지 모드와 알림 설정을 확인해 주세요.';
+          else note = `알림 회사가 받아 주지 않았어요 (번호 ${sent.join(', ') || '없음'}). 이 기기에서 껐다가 다시 켜 주세요.`;
+        } catch (e) { console.error(e); note = `시험 알림을 보내지 못했어요. 이유: ${e.name || ''} ${e.message || e}`; }
+        redraw();
       },
     },
     // 로그아웃한 기기로는 알림이 가지 않게 한다.

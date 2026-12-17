@@ -233,7 +233,7 @@
     toast(`담았어요. ‘올리기’에 표현 ${d.words.length}개가 있어요.`);
   }
 
-  const alarm = window.createAlarm({ toast, fail, me, getUs: () => us });
+  const alarm = window.createAlarm({ esc, toast, fail, me, getUs: () => us });
   const japanese = window.createJapanese({ esc, toast, today, dayNo, getPosts: () => posts, collect, render: () => render(),
     avatar, flameText,
     getStudy: () => ({ ...studyOf(me()), uid: me() }),

@@ -300,3 +300,4 @@ code { user-select: all; background: var(--bg); padding: .2rem .4rem; border-rad
 .check input { width: 1.4rem; height: 1.4rem; min-height: 0; flex: none; accent-color: var(--p0); }
 .hour { display: flex; align-items: center; gap: .6rem; padding-left: 2.1rem; }
 select { font: inherit; color: inherit; min-height: 2.75rem; padding: .3rem .7rem; border: 1px solid var(--rule); border-radius: .75rem; background: var(--panel); }
+.why { background: var(--bg); border-radius: .75rem; padding: .7rem .9rem; width: 100%; }
