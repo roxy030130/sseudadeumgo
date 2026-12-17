@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>쓰다듬고</title>
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#eaf0f5" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#121a24" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="쓰다듬고">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gothic+A1:wght@400;600;800&family=Jua&family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top"><a class="brand" href="#/">쓰다듬고</a><p id="days"></p></header>
+  <main id="main" tabindex="-1"><p class="empty">불러오는 중…</p></main>
+  <nav id="nav" aria-label="주 메뉴" hidden>
+    <a href="#/"><svg viewBox="0 0 24 24"><path d="M4 5h16v10H4zM4 19h10"/></svg>피드</a>
+    <a href="#/album"><svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>앨범</a>
+    <a href="#/write" class="plus"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>올리기</a>
+    <a href="#/japanese"><svg viewBox="0 0 24 24"><path d="M5 4h14M4 8h16M7 4v16M17 4v16M12 4v4"/></svg>일본어</a>
+    <a href="#/us"><svg viewBox="0 0 24 24"><circle cx="8.5" cy="12" r="5"/><circle cx="15.5" cy="12" r="5"/></svg>우리</a>
+  </nav>
+  <dialog id="viewer" aria-label="사진 크게 보기"></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script src="config.js"></script>
+  <script src="phrases.js"></script>
+  <script src="store.js"></script>
+  <script src="japanese.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

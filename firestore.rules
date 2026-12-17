@@ -1,0 +1,11 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 아래 두 사람만 읽고 쓸 수 있습니다. 다른 사람은 글도 사진도 볼 수 없습니다.
+    // Firebase 콘솔의 Authentication > Users 에 나오는 "사용자 UID" 두 개로 바꾸세요.
+    match /{document=**} {
+      allow read, write: if request.auth != null
+        && request.auth.uid in ['UID_1', 'UID_2'];
+    }
+  }
+}
