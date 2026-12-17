@@ -177,7 +177,10 @@
     clearTimeout(patTimer);
     const list = [...pendingPats];
     pendingPats.clear();
-    list.forEach(([id, n]) => store.pat(id, n).catch((e) => fail(e, '쓰담을 남기지 못했어요.')));
+    list.forEach(([id, n]) => {
+      store.pat(id, n).catch((e) => fail(e, '쓰담을 남기지 못했어요.'));
+      if (findPost(id)?.uid !== me()) alarm.notify('pat', id);
+    });
   }
   function pat(id, x, y) {
     const p = findPost(id);
@@ -230,6 +233,7 @@
     toast(`담았어요. ‘올리기’에 표현 ${d.words.length}개가 있어요.`);
   }
 
+  const alarm = window.createAlarm({ toast, fail, me, getUs: () => us });
   const japanese = window.createJapanese({ esc, toast, today, dayNo, getPosts: () => posts, collect, render: () => render(),
     avatar, flameText,
     getStudy: () => ({ ...studyOf(me()), uid: me() }),
@@ -237,7 +241,7 @@
       // 저장을 기다리지 않고 화면에 먼저 반영해서 불꽃과 다음 스테이지가 바로 보이게 한다.
       const old = studyOf(me());
       us = { ...us, study: { ...us.study, [me()]: { ...old, ...patch, stars: { ...old.stars, ...patch.stars } } } };
-      store.mergeUs({ study: { [me()]: patch } }).catch((e) => fail(e, '공부 기록을 저장하지 못했어요.'));
+      store.mergeUs({ study: { [me()]: patch } }).then(alarm.sync).catch((e) => fail(e, '공부 기록을 저장하지 못했어요.'));
     },
     partner: () => {
       const uid = Object.keys(us.names || {}).find((x) => x !== me());
@@ -342,6 +346,7 @@
         <div class="field"><label for="u-trip">일본 여행 가는 날</label><input id="u-trip" name="trip" type="date" value="${esc(us.trip)}"></div></div>
         <button class="btn main">저장</button>
       </form>
+      ${alarm.view()}
       <section class="box"><h2>공부 불꽃</h2><ul class="flames">
         <li><b>24시간</b> 스테이지나 복습을 하나 마치면 불이 붙어요.</li><li><b>3일 연속</b> 불꽃이 커지고 일렁여요.</li><li><b>7일 연속</b> 활활 타올라요. 하루를 통째로 쉬면 꺼져요.</li></ul></section>
       ${standalone ? '' : `<section class="box"><h2>휴대폰에 앱으로 설치하기</h2>
@@ -556,6 +561,7 @@
         for (const ph of gone) await store.dropPhoto(ph.id);
       } else {
         await store.savePost({ id, uid: me(), ...fields, pats: {}, comments: [], createdAt: Date.now() });
+        alarm.notify('post', id);
         localStorage.removeItem(DRAFT);
       }
       editor = null;
@@ -571,6 +577,7 @@
 
   const actions = {
     ...japanese.actions,
+    ...alarm.actions,
     pat: (el) => { const r = el.getBoundingClientRect(); pat(el.dataset.id, r.left + r.width / 2, r.top); },
     more: () => { shown += PAGE; render(); },
     view: (el) => { view = { id: el.dataset.id, i: +el.dataset.i }; showPhoto(); },
@@ -602,7 +609,7 @@
     export: async (el) => { el.disabled = true; try { await exportYear(el.dataset.y); } catch (e) { fail(e, '백업하지 못했어요.'); } el.disabled = false; },
     import: importBackup,
     reload: () => location.reload(),
-    'sign-out': async () => { await store.signOut(); location.reload(); },
+    'sign-out': async () => { await alarm.stop(); await store.signOut(); location.reload(); },
   };
 
   document.addEventListener('click', (e) => {
@@ -612,7 +619,7 @@
     if (el) actions[el.dataset.act](el);
   });
   document.addEventListener('input', (e) => { saveDraft(); japanese.onInput(e.target); });
-  document.addEventListener('change', (e) => { if (e.target.id === 'files') addFiles([...e.target.files]); if (e.target.id === 'face' && e.target.files[0]) changeFace(e.target.files[0]); });
+  document.addEventListener('change', (e) => { alarm.onChange(e.target); if (e.target.id === 'files') addFiles([...e.target.files]); if (e.target.id === 'face' && e.target.files[0]) changeFace(e.target.files[0]); });
   document.addEventListener('submit', async (e) => {
     e.preventDefault();
     const form = e.target;
@@ -621,11 +628,11 @@
       const text = form.elements.text.value.trim();
       if (!text) return;
       form.elements.text.value = '';
-      store.comment(form.dataset.id, { id: newId(), uid: me(), text, at: Date.now() }).catch((err) => fail(err, '댓글을 남기지 못했어요.'));
+      store.comment(form.dataset.id, { id: newId(), uid: me(), text, at: Date.now() }).then(() => alarm.notify('comment', form.dataset.id)).catch((err) => fail(err, '댓글을 남기지 못했어요.'));
     }
     if (form.id === 'us') {
       const v = (n) => form.elements[n].value.trim();
-      try { await store.mergeUs({ names: { [me()]: v('name') }, since: v('since'), trip: v('trip') }, true); render(); toast('저장했어요.'); } catch (err) { fail(err, '저장하지 못했어요.'); }
+      try { await store.mergeUs({ names: { [me()]: v('name') }, since: v('since'), trip: v('trip') }, true); alarm.sync(); render(); toast('저장했어요.'); } catch (err) { fail(err, '저장하지 못했어요.'); }
     }
     if (form.id === 'login') {
       const btn = form.querySelector('button');
@@ -647,6 +654,11 @@
     window.scrollTo(0, 0);
     main.focus({ preventScroll: true });
   });
+  navigator.serviceWorker?.addEventListener('message', (e) => {
+    if (typeof e.data?.go !== 'string') return;
+    const typing = ['write', 'edit'].includes(route().page) || japanese.inLesson();
+    if (typing) toast('새 소식이 있어요. 피드에서 확인해 보세요.'); else location.hash = e.data.go;
+  });
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; if (route().page === 'us') render(); });
 
   // ---------- 시작 ----------
@@ -656,6 +668,7 @@
     const first = !ready;
     ready = true;
     // 입력 중인 화면은 새 소식이 와도 다시 그리지 않는다.
+    if (first) alarm.start();
     if (first || !['write', 'edit', 'us', 'japanese'].includes(route().page)) render();
   }
   function start() {

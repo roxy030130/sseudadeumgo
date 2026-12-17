@@ -7,4 +7,7 @@ window.CONFIG = {
     projectId: 'sseudadeumgo',
     appId: '1:681366401826:web:97868fedd32d51a9f9eb7b',
   },
+
+  // 휴대폰 알림을 보내는 서버 주소. 비어 있으면 알림 기능이 보이지 않는다.
+  push: 'https://sseudadeumgo-push.sseudadeumgo.workers.dev',
 };
