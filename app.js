@@ -35,6 +35,45 @@
   // 두 기기에서 같은 사람이 같은 색이 되도록 uid 순서로 정한다.
   const colorOf = (uid) => Math.max(0, [...new Set([...Object.keys(us.names || {}), me()])].sort().indexOf(uid)) % 2;
   const who = (uid) => `<span class="who p${colorOf(uid)}">${esc(nameOf(uid))}</span>`;
+  const studyOf = (uid) => us.study?.[uid] || {};
+  // 1: 24시간 안에 공부, 2: 3일 연속, 3: 7일 연속. 하루를 통째로 쉬면 꺼진다.
+  function flameOf(uid) {
+    const s = studyOf(uid);
+    if (!s.last || !s.date) return 0;
+    if (dayNo(today()) - dayNo(s.date) <= 1 && s.streak >= 3) return s.streak >= 7 ? 3 : 2;
+    return Date.now() - s.last < 864e5 ? 1 : 0;
+  }
+  function flameText(uid) {
+    const { streak } = studyOf(uid);
+    const level = flameOf(uid);
+    if (!level) return '공부하면 테두리에 불이 붙어요';
+    return streak > 1 ? `${streak}일 연속으로 타오르는 중` : '오늘의 불꽃이 붙었어요';
+  }
+  // 원 둘레에 불꽃 혀를 두른다. 위쪽일수록 길고, 모든 끝이 위로 휜다.
+  function flamePath(count, size, seed) {
+    const at = (angle, r) => [Math.cos(angle) * r, Math.sin(angle) * r];
+    const f = ([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`;
+    const step = (Math.PI * 2) / count;
+    let d = `M${f(at(0, 34))}`;
+    for (let i = 0; i < count; i++) {
+      const mid = (i + 0.5) * step;
+      const up = (1 - Math.sin(mid)) / 2;
+      const h = size * (0.35 + up * 0.65) * (0.75 + 0.25 * Math.sin(i * 2.4 + seed));
+      const [tx, ty] = at(mid, 35 + h * 0.55);
+      const tip = [tx * 0.97, ty - h * 0.6];
+      d += `Q${f(at(i * step + step * 0.12, 37 + h * 0.5))} ${f(tip)}Q${f(at((i + 1) * step - step * 0.25, 35 + h * 0.2))} ${f(at((i + 1) * step, 34))}`;
+    }
+    return `${d}Z`;
+  }
+  const FLAMES = [[], [[13, 16, 0]], [[14, 21, 0], [12, 14, 2]], [[15, 28, 0], [14, 20, 2], [12, 12, 4]]]
+    .map((layers) => layers.map(([n, h, seed], i) => `<path class="f${i + (3 - layers.length)}" d="${flamePath(n, h, seed)}"/>`).join(''));
+  const photoOf = (uid) => { const p = us.photos?.[uid]; return /^data:image\/jpeg;base64,[\w+/=]+$/.test(p) ? p : ''; };
+  function avatar(uid, size = '') {
+    const level = flameOf(uid);
+    const photo = photoOf(uid);
+    const label = level ? `${nameOf(uid)}, ${flameText(uid)}` : nameOf(uid);
+    return `<span class="avatar ${size} p${colorOf(uid)} fire${level}" role="img" aria-label="${esc(label)}">${level ? `<svg class="flame" viewBox="-60 -66 120 120" aria-hidden="true">${FLAMES[level]}</svg>` : ''}<span class="face">${photo ? `<img src="${photo}" alt="">` : esc([...nameOf(uid)][0])}</span></span>`;
+  }
   const findPost = (id) => posts.find((p) => p.id === id);
 
   let toastTimer;
@@ -116,6 +155,20 @@
     } finally { URL.revokeObjectURL(src); }
   }
 
+  async function changeFace(file) {
+    const src = URL.createObjectURL(file);
+    try {
+      const im = new Image();
+      im.src = src;
+      await im.decode();
+      const s = Math.min(im.naturalWidth, im.naturalHeight);
+      const c = draw(im, (im.naturalWidth - s) / 2, (im.naturalHeight - s) / 2, s, s, 240, 240);
+      await store.mergeUs({ photos: { [me()]: c.toDataURL('image/jpeg', 0.8) } }, true);
+      $('#my-avatar').innerHTML = avatar(me(), 'lg');
+      toast('프로필 사진을 바꿨어요.');
+    } catch (e) { fail(e, '프로필 사진을 바꾸지 못했어요.'); } finally { URL.revokeObjectURL(src); }
+  }
+
   // ---------- 쓰담 ----------
   const pendingPats = new Map();
   let patTimer;
@@ -177,7 +230,20 @@
     toast(`담았어요. ‘올리기’에 표현 ${d.words.length}개가 있어요.`);
   }
 
-  const japanese = window.createJapanese({ esc, toast, today, dayNo, getPosts: () => posts, collect, render: () => render() });
+  const japanese = window.createJapanese({ esc, toast, today, dayNo, getPosts: () => posts, collect, render: () => render(),
+    avatar, flameText,
+    getStudy: () => ({ ...studyOf(me()), uid: me() }),
+    saveStudy: (patch) => {
+      // 저장을 기다리지 않고 화면에 먼저 반영해서 불꽃과 다음 스테이지가 바로 보이게 한다.
+      const old = studyOf(me());
+      us = { ...us, study: { ...us.study, [me()]: { ...old, ...patch, stars: { ...old.stars, ...patch.stars } } } };
+      store.mergeUs({ study: { [me()]: patch } }).catch((e) => fail(e, '공부 기록을 저장하지 못했어요.'));
+    },
+    partner: () => {
+      const uid = Object.keys(us.names || {}).find((x) => x !== me());
+      return uid && { uid, name: nameOf(uid), study: studyOf(uid) };
+    },
+  });
 
   // ---------- 화면 ----------
   function photosView(p) {
@@ -193,13 +259,13 @@
   function postCard(p, full) {
     const comments = [...p.comments].sort((a, b) => a.at - b.at);
     return `<article class="post p${colorOf(p.uid)}">
-      <header>${who(p.uid)}<a class="meta" href="#/post/${esc(p.id)}">${prettyDate(p.date)}</a></header>
+      <header>${avatar(p.uid)}${who(p.uid)}<a class="meta" href="#/post/${esc(p.id)}">${prettyDate(p.date)}</a></header>
       ${photosView(p)}
       ${p.text ? `<p class="body${full ? '' : ' clamp'}">${esc(p.text)}</p>` : ''}
       ${p.words.length ? (full ? `<h2>오늘 배운 일본어</h2>${japanese.wordList(p.words)}`
         : `<p class="learned">일본어 ${p.words.slice(0, 2).map((w) => `<span lang="ja">${esc(w.jp)}</span>`).join(' ')}${p.words.length > 2 ? ` 외 ${p.words.length - 2}개` : ''}</p>`) : ''}
       <div class="bar">
-        <button class="pat" data-act="pat" data-id="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20a8 8 0 0 1 16 0M5 9q3.5-3.5 7 0t7 0M8 4.5q2-2 4 0t4 0"/></svg>쓰담 <span data-count="${esc(p.id)}">${patCount(p)}</span></button>
+        <button class="pat" data-act="pat" data-id="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9q4.5-5 9 0t9 0M3 16.5q4.5-5 9 0t9 0"/></svg>쓰담 <span data-count="${esc(p.id)}">${patCount(p)}</span></button>
         ${full ? '' : `<a class="text" href="#/post/${esc(p.id)}">댓글 ${comments.length}</a>`}
       </div>
       ${comments.length ? `<ul class="comments">${(full ? comments : comments.slice(-2)).map((c) => commentView(p, c, full)).join('')}</ul>` : ''}
@@ -268,12 +334,16 @@
     const count = posts.reduce((n, p) => n + p.photos.length, 0);
     return `<div class="head"><h1>우리</h1></div>
       <p class="totals">기록 ${posts.length}개, 사진 ${count}장</p>
+      <div class="me-card"><span id="my-avatar">${avatar(me(), 'lg')}</span><div><h2>${flameText(me())}</h2>
+        <label class="btn pick-face"><input type="file" id="face" accept="image/*">프로필 사진 바꾸기</label></div></div>
       <form class="form" id="us" autocomplete="off">
         <div class="field"><label for="u-name">내 이름이나 별명</label><input id="u-name" name="name" maxlength="12" required value="${esc(us.names?.[me()])}"></div>
         <div class="two"><div class="field"><label for="u-since">만난 날</label><input id="u-since" name="since" type="date" value="${esc(us.since)}"></div>
         <div class="field"><label for="u-trip">일본 여행 가는 날</label><input id="u-trip" name="trip" type="date" value="${esc(us.trip)}"></div></div>
         <button class="btn main">저장</button>
       </form>
+      <section class="box"><h2>공부 불꽃</h2><ul class="flames">
+        <li><b>24시간</b> 스테이지나 복습을 하나 마치면 불이 붙어요.</li><li><b>3일 연속</b> 불꽃이 커지고 일렁여요.</li><li><b>7일 연속</b> 활활 타올라요. 하루를 통째로 쉬면 꺼져요.</li></ul></section>
       ${standalone ? '' : `<section class="box"><h2>휴대폰에 앱으로 설치하기</h2>
         ${installPrompt ? '<button class="btn main" data-act="install">이 기기에 설치</button>' : `<p><b>아이폰</b> 사파리에서 공유 버튼을 누르고 ‘홈 화면에 추가’를 고르세요.</p>
         <p><b>안드로이드</b> 크롬 메뉴에서 ‘홈 화면에 추가’ 또는 ‘앱 설치’를 고르세요.</p>`}</section>`}
@@ -297,7 +367,9 @@
   function render() {
     const { page, id } = route();
     const inside = ready && store.user && !problem;
-    $('#nav').hidden = !inside;
+    const lesson = inside && page === 'japanese' && japanese.inLesson();
+    $('#nav').hidden = !inside || lesson;
+    document.body.classList.toggle('in-lesson', lesson);
     $('#days').textContent = '';
     if (!store.user && (ready || store.shared)) { main.innerHTML = problem === 'load' ? problemView() : loginView(); return; }
     if (problem) { main.innerHTML = problemView(); return; }
@@ -487,7 +559,6 @@
         localStorage.removeItem(DRAFT);
       }
       editor = null;
-      japanese.resetDeck();
       location.hash = old ? `#/post/${id}` : '#/';
       toast(old ? '고친 내용을 저장했어요.' : '올렸어요.');
     } catch (e) {
@@ -540,8 +611,8 @@
     const el = e.target.closest('[data-act]');
     if (el) actions[el.dataset.act](el);
   });
-  document.addEventListener('input', saveDraft);
-  document.addEventListener('change', (e) => { if (e.target.id === 'files') addFiles([...e.target.files]); });
+  document.addEventListener('input', (e) => { saveDraft(); japanese.onInput(e.target); });
+  document.addEventListener('change', (e) => { if (e.target.id === 'files') addFiles([...e.target.files]); if (e.target.id === 'face' && e.target.files[0]) changeFace(e.target.files[0]); });
   document.addEventListener('submit', async (e) => {
     e.preventDefault();
     const form = e.target;
@@ -554,7 +625,7 @@
     }
     if (form.id === 'us') {
       const v = (n) => form.elements[n].value.trim();
-      try { await store.saveUs({ name: v('name'), since: v('since'), trip: v('trip') }); render(); toast('저장했어요.'); } catch (err) { fail(err, '저장하지 못했어요.'); }
+      try { await store.mergeUs({ names: { [me()]: v('name') }, since: v('since'), trip: v('trip') }, true); render(); toast('저장했어요.'); } catch (err) { fail(err, '저장하지 못했어요.'); }
     }
     if (form.id === 'login') {
       const btn = form.querySelector('button');

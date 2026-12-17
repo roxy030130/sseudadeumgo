@@ -53,8 +53,12 @@
     pat(id, n) { return this.change(id, (p) => { p.pats.me = (p.pats.me || 0) + n; }); },
     comment(id, c) { return this.change(id, (p) => { p.comments.push(c); }); },
     uncomment(id, c) { return this.change(id, (p) => { p.comments = p.comments.filter((x) => x.id !== c.id); }); },
-    async saveUs({ name, since, trip }) {
-      await this.run('meta', 'readwrite', (s) => s.put({ names: { me: name }, since, trip }, 'us'));
+    // 바뀐 칸만 합친다. 공부 기록이 이름이나 사진을 덮어쓰지 않게.
+    async mergeUs(patch) {
+      const merge = (a, b) => Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])].map((k) => [k,
+        !(k in b) ? a[k] : b[k]?.constructor === Object ? merge(a[k] || {}, b[k]) : b[k]]));
+      const old = await this.run('meta', 'readonly', (s) => s.get('us'));
+      await this.run('meta', 'readwrite', (s) => s.put(merge(old || {}, patch), 'us'));
       await this.emit();
     },
   };
@@ -119,9 +123,10 @@
     pat(id, n) { return this.fs.updateDoc(this.ref('posts', id), { [`pats.${this.user.uid}`]: this.fs.increment(n) }); },
     comment(id, c) { return this.fs.updateDoc(this.ref('posts', id), { comments: this.fs.arrayUnion(c) }); },
     uncomment(id, c) { return this.fs.updateDoc(this.ref('posts', id), { comments: this.fs.arrayRemove(c) }); },
-    async saveUs({ name, since, trip }) {
-      needOnline();
-      await this.fs.setDoc(this.ref('meta', 'us'), { names: { [this.user.uid]: name }, since, trip }, { merge: true });
+    // 공부 기록은 오프라인이어도 기기에 쌓였다가 연결되면 올라간다.
+    async mergeUs(patch, online) {
+      if (online) needOnline();
+      await this.fs.setDoc(this.ref('meta', 'us'), patch, { merge: true });
     },
     signIn(email, password) { return this.authLib.signInWithEmailAndPassword(this.auth, email, password); },
     async signOut() { this.stop?.(); await this.authLib.signOut(this.auth); },
