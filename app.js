@@ -263,7 +263,7 @@
   function postCard(p, full) {
     const comments = [...p.comments].sort((a, b) => a.at - b.at);
     return `<article class="post p${colorOf(p.uid)}">
-      <header>${avatar(p.uid)}${who(p.uid)}<a class="meta" href="#/post/${esc(p.id)}">${prettyDate(p.date)}</a></header>
+      <header>${avatar(p.uid)}${who(p.uid)}<a class="meta" href="#/post/${esc(p.id)}">${prettyDate(p.date)}</a>${p.uid === me() ? `<details class="menu"><summary aria-label="이 기록 고치기와 지우기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></summary><div><a href="#/edit/${esc(p.id)}">고치기</a><button data-act="delete" data-id="${esc(p.id)}">지우기</button></div></details>` : ''}</header>
       ${photosView(p)}
       ${p.text ? `<p class="body${full ? '' : ' clamp'}">${esc(p.text)}</p>` : ''}
       ${p.words.length ? (full ? `<h2>오늘 배운 일본어</h2>${japanese.wordList(p.words)}`
@@ -290,7 +290,7 @@
     if (!p) return '<div class="empty"><p>이 기록을 찾을 수 없어요. 지워졌을 수 있어요.</p><div class="row"><a class="btn" href="#/">피드로 가기</a></div></div>';
     return `${postCard(p, true)}
       <form class="comment-form" id="comment" data-id="${esc(id)}"><input name="text" maxlength="500" required autocomplete="off" placeholder="댓글 쓰기" aria-label="댓글"><button class="btn main">남기기</button></form>
-      ${p.uid === me() ? `<div class="row actions"><a class="btn" href="#/edit/${esc(id)}">고치기</a><button class="btn" data-act="delete" data-id="${esc(id)}">지우기</button></div>` : ''}`;
+      ${p.uid === me() ? `<div class="row actions"><a class="btn" href="#/edit/${esc(id)}">글과 사진 고치기</a><button class="btn" data-act="delete" data-id="${esc(id)}">기록 지우기</button></div>` : ''}`;
   }
 
   function albumView() {
@@ -414,7 +414,7 @@
     viewer.innerHTML = `<div class="stage">${img('photos', ph, `${prettyDate(p.date)} 사진 ${view.i + 1}`)}</div>
       <div class="row"><button class="btn" data-act="close">닫기</button>
       ${n > 1 ? `<button class="btn" data-act="prev">이전</button><span>${view.i + 1} / ${n}</span><button class="btn" data-act="next">다음</button>` : ''}
-      <button class="btn" data-act="save-photo">저장</button><a class="btn" href="#/post/${esc(p.id)}">기록 보기</a></div>`;
+      <button class="btn" data-act="save-photo">저장</button>${p.uid === me() ? '<button class="btn" data-act="delete-photo">지우기</button>' : ''}<a class="btn" href="#/post/${esc(p.id)}">기록 보기</a></div>`;
     const el = viewer.querySelector('img');
     if (!el.src) loadImg(el);
     if (!viewer.open) viewer.showModal();
@@ -605,6 +605,23 @@
         for (const ph of p.photos) await store.dropPhoto(ph.id);
       } catch (e) { fail(e, '다 지우지 못했어요.'); }
     },
+    'delete-photo': async () => {
+      const p = findPost(view.id);
+      const ph = p?.photos[view.i];
+      if (!ph || p.uid !== me()) return;
+      const rest = p.photos.filter((x) => x.id !== ph.id);
+      // 사진만 있던 기록에서 마지막 사진을 지우면 빈 기록이 남지 않게 함께 지운다.
+      const whole = !rest.length && !p.text && !p.words.length;
+      if (!confirm(whole ? '마지막 사진이에요. 이 기록까지 함께 지울까요? 되돌릴 수 없어요.' : '이 사진을 지울까요? 되돌릴 수 없어요.')) return;
+      try {
+        if (whole) await store.removePost(p.id); else await store.editPost(p.id, { photos: rest });
+        if (editor?.id === p.id) editor = null;
+        if (rest.length) { view.i = Math.min(view.i, rest.length - 1); showPhoto(); } else viewer.close();
+        if (whole && route().page === 'post') location.hash = '#/';
+        toast('사진을 지웠어요.');
+        await store.dropPhoto(ph.id);
+      } catch (e) { fail(e, '사진을 지우지 못했어요.'); }
+    },
     install: async () => { installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; render(); },
     export: async (el) => { el.disabled = true; try { await exportYear(el.dataset.y); } catch (e) { fail(e, '백업하지 못했어요.'); } el.disabled = false; },
     import: importBackup,
@@ -613,6 +630,7 @@
   };
 
   document.addEventListener('click', (e) => {
+    document.querySelectorAll('.menu[open]').forEach((m) => { if (!m.contains(e.target)) m.open = false; });
     if (rubbed && e.target.closest('[data-rub]')) { rubbed = false; return; }
     if (e.target.closest('#viewer a')) viewer.close();
     const el = e.target.closest('[data-act]');
@@ -650,6 +668,7 @@
   });
   window.addEventListener('hashchange', () => {
     if (viewer.open) viewer.close();
+    if (editor?.id && !editor.busy && route().page !== 'edit') editor = null; // 취소한 수정은 남기지 않는다
     render();
     window.scrollTo(0, 0);
     main.focus({ preventScroll: true });

@@ -1,5 +1,5 @@
 // 오프라인에서도 앱이 열리게 화면 파일만 보관한다. 글과 사진은 Firestore 가 기기에 보관한다.
-const CACHE = 'sseudam-5';
+const CACHE = 'sseudam-6';
 const SHELL = ['./', 'style.css', 'config.js', 'phrases.js', 'store.js', 'japanese.js', 'alarm.js', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/logo.webp'];
 const LIBS = ['www.gstatic.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
