@@ -63,14 +63,21 @@ async function sendOne(env, sub, message) {
   });
   return res.status;
 }
+// 기기마다 칸을 따로 둔다. KV 는 방금 쓴 값이 1분쯤 늦게 보여서, 한 칸에 모으면 오래된 값으로 덮어쓸 수 있다.
+const subKey = async (uid, endpoint) => `sub:${uid}:${b64(await crypto.subtle.digest('SHA-256', enc.encode(endpoint))).slice(0, 22)}`;
+async function subsOf(env, uid) {
+  const { keys } = await env.STORE.list({ prefix: `sub:${uid}:` });
+  return (await Promise.all(keys.map((k) => env.STORE.get(k.name, 'json')))).filter(Boolean);
+}
 // 한 사람의 모든 기기로 보낸다. 더 이상 없는 기기는 지운다.
-async function sendTo(env, uid, message) {
-  const user = await env.STORE.get(`user:${uid}`, 'json');
-  if (!user?.subs?.length) return [];
-  const result = await Promise.all(user.subs.map((s) => sendOne(env, s, message).catch(() => 0)));
-  const alive = user.subs.filter((_, i) => ![404, 410].includes(result[i]));
-  if (alive.length < user.subs.length) await env.STORE.put(`user:${uid}`, JSON.stringify({ ...user, subs: alive }));
-  return result;
+async function sendTo(env, uid, message, only) {
+  const subs = only ? [only] : await subsOf(env, uid);
+  return Promise.all(subs.map(async (s) => {
+    const code = await sendOne(env, s, message).catch((e) => { console.error(e); return 0; });
+    if (code === 404 || code === 410) await env.STORE.delete(await subKey(uid, s.endpoint));
+    if (code < 200 || code > 299) console.warn('알림 실패', new URL(s.endpoint).hostname, code);
+    return code;
+  }));
 }
 
 // ---------- 누구인지 확인 ----------
@@ -95,24 +102,18 @@ const goodSub = (s) => {
     return u.protocol === 'https:' && PUSH_HOSTS.test(u.hostname) && unb64(s.keys.p256dh).length === 65 && unb64(s.keys.auth).length === 16;
   } catch { return false; }
 };
-const putIfChanged = async (env, key, old, value) => {
-  const text = JSON.stringify(value);
-  if (text !== JSON.stringify(old)) await env.STORE.put(key, text);
-};
 async function sync(env, { uid, us }, body) {
-  const old = await env.STORE.get(`user:${uid}`, 'json');
-  const study = us.study?.[uid] || {};
-  let subs = old?.subs || [];
-  if (body.remove) subs = subs.filter((s) => s.endpoint !== body.remove);
+  if (body.sub && !goodSub(body.sub)) return 400;
   if (body.sub) {
-    if (!goodSub(body.sub)) return 400;
     const { endpoint, keys } = body.sub;
-    subs = [...subs.filter((s) => s.endpoint !== endpoint), { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } }].slice(-5);
+    await env.STORE.put(await subKey(uid, endpoint), JSON.stringify({ endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } }));
   }
-  let zone = old?.zone || 'Asia/Seoul';
+  if (typeof body.remove === 'string') await env.STORE.delete(await subKey(uid, body.remove));
+  let zone = 'Asia/Seoul';
   try { if (body.zone) { new Intl.DateTimeFormat('en', { timeZone: body.zone }); zone = body.zone; } } catch { /* 모르는 시간대는 무시 */ }
-  await putIfChanged(env, `user:${uid}`, old, { subs, zone, alarm: us.alarm?.[uid] || {}, study: { date: study.date || '', streak: study.streak || 0 }, sent: old?.sent || {} });
-  await putIfChanged(env, 'us', await env.STORE.get('us', 'json'), { since: us.since || '', trip: us.trip || '' });
+  const study = us.study?.[uid] || {};
+  await env.STORE.put(`user:${uid}`, JSON.stringify({ zone, alarm: us.alarm?.[uid] || {}, study: { date: study.date || '', streak: study.streak || 0 } }));
+  await env.STORE.put('us', JSON.stringify({ since: us.since || '', trip: us.trip || '' }));
   return 200;
 }
 const otherUsers = async (env, uid) => (await env.STORE.list({ prefix: 'user:' })).keys.map((k) => k.name.slice(5)).filter((x) => x !== uid);
@@ -169,20 +170,12 @@ async function hourly(env, now) {
   const us = await env.STORE.get('us', 'json') || {};
   for (const uid of await otherUsers(env, '')) {
     const user = await env.STORE.get(`user:${uid}`, 'json');
-    if (!user?.subs?.length) continue;
-    const due = dueMessages(user, us, now);
+    const sent = await env.STORE.get(`sent:${uid}`, 'json') || {};
+    const due = user ? dueMessages({ ...user, sent }, us, now) : [];
     if (!due.length) continue;
     // 먼저 표시해 두어 같은 알림이 두 번 가지 않게 한다.
-    await env.STORE.put(`user:${uid}`, JSON.stringify({ ...user, sent: { ...user.sent, ...Object.fromEntries(due.map((d) => [d.mark, d.date])) } }));
-    const gone = new Set();
-    for (const d of due) {
-      const r = await Promise.all(user.subs.map((s) => sendOne(env, s, d.message).catch(() => 0)));
-      r.forEach((code, i) => { if ([404, 410].includes(code)) gone.add(user.subs[i].endpoint); });
-    }
-    if (gone.size) {
-      const fresh = await env.STORE.get(`user:${uid}`, 'json');
-      await env.STORE.put(`user:${uid}`, JSON.stringify({ ...fresh, subs: fresh.subs.filter((s) => !gone.has(s.endpoint)) }));
-    }
+    await env.STORE.put(`sent:${uid}`, JSON.stringify({ ...sent, ...Object.fromEntries(due.map((d) => [d.mark, d.date])) }));
+    for (const d of due) await sendTo(env, uid, d.message);
   }
 }
 
@@ -207,7 +200,7 @@ export default {
       const body = await request.json().catch(() => ({}));
       if (pathname === '/sync') return reply(await sync(env, who, body));
       if (pathname === '/notify') return reply(await notify(env, who, body));
-      const sent = await sendTo(env, who.uid, { title: '쓰다듬고', body: '알림이 잘 도착했어요', url: '#/us', tag: 'test' });
+      const sent = await sendTo(env, who.uid, { title: '쓰다듬고', body: '알림이 잘 도착했어요', url: '#/us', tag: 'test' }, goodSub(body.sub || {}) ? body.sub : null);
       return reply(200, { sent });
     } catch (e) {
       console.error(e);
